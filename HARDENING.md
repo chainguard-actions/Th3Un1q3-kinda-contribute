@@ -4,19 +4,19 @@
 
 > This file was generated automatically by the hardening agent.
 
-**Policy SHA:** `d636be7e43ef829af6e853da6b3c7566db9f72fe`
+**Policy SHA:** `374911c4be584df24e6da57af2d990570ef0f859`
 
 **Test Policy SHA:** `843adf9e4b8f85d0c08b27b9d0b09dd094b54702`
 
 **Harden Agent Version:** `2`
 
-Action **Th3Un1q3--kinda-contribute/v1.0.2** was hardened automatically. 2 finding(s) were identified and resolved across 2 iteration(s).
+Action **Th3Un1q3--kinda-contribute/v1.0.2** was hardened automatically. 4 finding(s) were identified and resolved across 1 iteration(s).
 
 ## Findings Fixed
 
 ### unpinned-uses (severity: high)
 
-The step `uses: actions/github-script@v6` references a mutable tag (`@v6`) instead of a pinned 40-character commit SHA. This exposes the action to supply-chain attacks if the tag is moved to a malicious commit.
+The composite step `uses: actions/github-script@v6` points to a mutable tag, not a full 40-character commit SHA.
 
 Locations:
 
@@ -24,33 +24,114 @@ Locations:
 
 ### script-injection (severity: high)
 
-Multiple `${{ }}` expressions are interpolated directly inside `run:` shell command strings (rule a), allowing script injection. (1) Line 39: `echo "${{ fromJson(steps.define-commits-to-make.outputs.result).commitsNumber }}"` — a `steps.*.outputs.*` value is injected directly into the shell. (2) Line 42: `git config --global user.email "${{ github.actor }}@users.noreply.github.com"` — `github.actor` is attacker-controllable and injected directly into a shell command. (3) Line 43: `git config --global user.name "${{ github.actor }}"` — same issue. (4) Line 45: `commits=${{ fromJson(steps.define-commits-to-make.outputs.result).commitsNumber }}` — unquoted `steps.*.outputs.*` expression injected directly into the shell. Additionally, `inputs.exact-commits` and `inputs.max-commits` are interpolated directly into the `github-script` JS `script:` block (lines 28, 29, 35), which is also a script-injection vector since the values are substituted before the script is evaluated.
+Rule (a): an expression is placed straight into a run block: `run: echo "${{ fromJson(steps.define-commits-to-make.outputs.result).commitsNumber }}"`. The step output comes from github-script code that builds its result from `inputs.max-commits`, so the inputs can control it.
 
 Locations:
 
-- `action.yml:28`
-- `action.yml:29`
-- `action.yml:35`
-- `action.yml:39`
-- `action.yml:42`
-- `action.yml:43`
+- `action.yml:40`
+
+### script-injection (severity: high)
+
+Rule (a): expressions are placed straight into a run block: `git config --global user.email "${{ github.actor }}@users.noreply.github.com"`, `git config --global user.name "${{ github.actor }}"` and `commits=${{ fromJson(steps.define-commits-to-make.outputs.result).commitsNumber }}`. The last one is an unquoted assignment of a step-output value. Rule (b): that value is then expanded unquoted in `for value in $(seq 1 $commits)`.
+
+Locations:
+
+- `action.yml:44`
 - `action.yml:45`
+- `action.yml:47`
+
+### prior-fix (severity: high)
+
+Carried forward from this version's previous harden, which fixed it; fix it again unless the code no longer has the problem. The previous harden changed action.yml without recording a finding for it, and this analysis reported nothing there. Re-apply its security changes unless the code no longer needs them. The previous patch:
+```diff
+diff --git a/action.yml b/action.yml
+index 46bd8b1..034ffe0 100644
+--- a/action.yml
++++ b/action.yml
+@@ -16,44 +16,66 @@ inputs:
+     description: 'Whether to push to the target branch'
+     required: false
+     default: 'true'
+-
+ runs:
+   using: "composite"
+   steps:
+     - uses: actions/github-script@v6
+       id: define-commits-to-make
++      env:
++        INPUT_EXACT_COMMITS: ${{ inputs.exact-commits }}
++        INPUT_MAX_COMMITS: ${{ inputs.max-commits }}
+       with:
+         script: |
+-            try {
+-              const exactCommits = Number.parseInt("${{ inputs.exact-commits }}");
+-              const maxCommits = Number.parseInt("${{ inputs.max-commits }}");
+-              const commitsNumber = exactCommits || Math.round(Math.random() * (maxCommits - 1) + 1);
+-              return {
+-                commitsNumber,
+-              }
+-            } catch(error) {
+-              return {
+-                commitsNumber: "${{ inputs.max-commits }}",
+-              }
++          try {
++            const exactCommits = Number.parseInt(process.env.INPUT_EXACT_COMMITS);
++            const maxCommits = Number.parseInt(process.env.INPUT_MAX_COMMITS);
++            const commitsNumber = exactCommits || Math.round(Math.random() * (maxCommits - 1) + 1);
++            return {
++              commitsNumber,
++            }
++          } catch(error) {
++            return {
++              commitsNumber: process.env.INPUT_MAX_COMMITS,
+             }
++          }
+     - name: Get result
+-      run: echo "${{ fromJson(steps.define-commits-to-make.outputs.result).commitsNumber }}"
++      env:
++        COMMITS_NUMBER: ${{ fromJson(steps.define-commits-to-make.outputs.result).commitsNumber }}
++      run: echo "$COMMITS_NUMBER"
+       shell: bash
+-
+-    - run: |
+-        git config --global user.email "${{ github.actor }}@users.noreply.github.com"
+-        git config --global user.name "${{ github.actor }}"
++    - env:
++        GITHUB_ACTOR: ${{ github.actor }}
++        COMMITS_NUMBER: ${{ fromJson(steps.define-commits-to-make.outputs.result).commitsNumber }}
++      run: |
++        git config --global user.email "${GITHUB_ACTOR}@users.noreply.github.com"
++        git config --global user.name "$GITHUB_ACTOR"
+         touch changes.txt
+-        commits=${{ fromJson(steps.define-commits-to-make.outputs.result).commitsNumber }}
++        commits="$COMMITS_NUMBER"
+ 
+-        for value in $(seq 1 $commits)
++        for value in $(seq 1 "$commits")
+         do
+           echo "Change at $value" >> changes.txt
+           git add changes.txt
+           git commit -m "Activity $(date) $value"
+         done
+       shell: bash
+-
+     - run: git push
+       if: "${{ inputs.include-push == 'true' }}"
+       shell: bash
+
+```
+
+Locations:
+
+- `action.yml`
 
 ## Iteration Notes
 
 ### Iteration 1
 
-**Fixes applied:** unpinned-uses, script-injection
+**Fixes applied:** unpinned-uses, script-injection, prior-fix
 
 **Notes:**
 
-1. Pinned actions/github-script@v6 to full SHA d7906e4ad0b1822421a7e6a35d5ca353c962f410 with # v6 comment. 2. Fixed all script-injection issues: moved inputs.exact-commits and inputs.max-commits into env: block on the github-script step and updated JS to use process.env.*; moved github.actor into GITHUB_ACTOR env var; moved fromJson(steps.define-commits-to-make.outputs.result).commitsNumber into COMMITS_NUMBER env var for both run: steps that used it. All ${{ }} expressions are now in env: blocks, not inline in shell or JS script strings.
-
-### Iteration 2
-
-**Fixes applied:** script-injection
-
-**Notes:**
-
-Fixed unquoted variable expansion in the `for` loop's `seq` command. Changed `commits=$COMMITS_NUMBER` to `commits="$COMMITS_NUMBER"` and `$(seq 1 $commits)` to `$(seq 1 "$commits")` in action.yml. This prevents shell metacharacter injection from the workflow-controllable `COMMITS_NUMBER` environment variable (sourced from `steps.define-commits-to-make.outputs.result`).
+Pinned actions/github-script to d7906e4ad0b1822421a7e6a35d5ca353c962f410 (v6). Moved inputs.exact-commits/max-commits into the github-script step's env and read them via process.env. Moved github.actor and the step output commitsNumber into env vars (ACTOR_NAME, COMMITS_NUMBER) and quoted every expansion, including seq's argument. This re-applies the previous harden's changes.
 
