@@ -16,6 +16,7 @@ inputs:
     description: 'Whether to push to the target branch'
     required: false
     default: 'true'
+
 runs:
   using: "composite"
   steps:
@@ -43,29 +44,30 @@ runs:
         INPUT_MAX_COMMITS: ${{ inputs.max-commits }}
       with:
         script: |
-          try {
-            const exactCommits = Number.parseInt(process.env.INPUT_EXACT_COMMITS);
-            const maxCommits = Number.parseInt(process.env.INPUT_MAX_COMMITS);
-            const commitsNumber = exactCommits || Math.round(Math.random() * (maxCommits - 1) + 1);
-            return {
-              commitsNumber,
+            try {
+              const exactCommits = Number.parseInt(process.env.INPUT_EXACT_COMMITS);
+              const maxCommits = Number.parseInt(process.env.INPUT_MAX_COMMITS);
+              const commitsNumber = exactCommits || Math.round(Math.random() * (maxCommits - 1) + 1);
+              return {
+                commitsNumber,
+              }
+            } catch(error) {
+              return {
+                commitsNumber: process.env.INPUT_MAX_COMMITS,
+              }
             }
-          } catch(error) {
-            return {
-              commitsNumber: process.env.INPUT_MAX_COMMITS,
-            }
-          }
     - name: Get result
       env:
         COMMITS_NUMBER: ${{ fromJson(steps.define-commits-to-make.outputs.result).commitsNumber }}
       run: echo "$COMMITS_NUMBER"
       shell: bash
+
     - env:
-        GITHUB_ACTOR: ${{ github.actor }}
+        ACTOR_NAME: ${{ github.actor }}
         COMMITS_NUMBER: ${{ fromJson(steps.define-commits-to-make.outputs.result).commitsNumber }}
       run: |
-        git config --global user.email "${GITHUB_ACTOR}@users.noreply.github.com"
-        git config --global user.name "${GITHUB_ACTOR}"
+        git config --global user.email "${ACTOR_NAME}@users.noreply.github.com"
+        git config --global user.name "${ACTOR_NAME}"
         touch changes.txt
         commits="$COMMITS_NUMBER"
 
@@ -76,6 +78,7 @@ runs:
           git commit -m "Activity $(date) $value"
         done
       shell: bash
+
     - run: git push
       if: "${{ inputs.include-push == 'true' }}"
       shell: bash
